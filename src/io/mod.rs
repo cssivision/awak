@@ -3,7 +3,7 @@ pub mod reactor;
 
 use std::future::Future;
 use std::io::{self, Read, Write};
-use std::os::unix::io::AsRawFd;
+use std::os::unix::io::{AsRawFd, RawFd};
 use std::pin::{pin, Pin};
 use std::sync::Arc;
 use std::task::{ready, Context, Poll, Waker};
@@ -25,11 +25,17 @@ pub struct Async<T> {
 impl<T> Unpin for Async<T> {}
 
 impl<T: AsRawFd> Async<T> {
-    pub(crate) fn new(io: T) -> io::Result<Async<T>> {
+    pub fn new(io: T) -> io::Result<Async<T>> {
         Ok(Async {
             source: Reactor::get().insert_io(io.as_raw_fd())?,
             io: Some(io),
         })
+    }
+}
+
+impl<T: AsRawFd> AsRawFd for Async<T> {
+    fn as_raw_fd(&self) -> RawFd {
+        self.get_ref().as_raw_fd()
     }
 }
 
