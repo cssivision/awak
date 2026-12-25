@@ -6,12 +6,8 @@
 //! ```
 
 use std::io;
-use std::pin::pin;
 
-use awak::signal::ctrl_c;
-use awak::signal::unix::{SignalKind, signal};
-use futures_util::StreamExt;
-use futures_util::future::{Either, select};
+use awak::signal::unix::{SignalKind, Signals};
 
 fn main() -> io::Result<()> {
     awak::block_on(async {
@@ -20,22 +16,18 @@ fn main() -> io::Result<()> {
         println!("  kill -HUP {pid}   -> reload");
         println!("  kill -TERM {pid}  -> shutdown (or press Ctrl+C)");
 
-        let mut sighup = signal(SignalKind::hangup())?;
-        awak::spawn(async move {
-            while sighup.next().await.is_some() {
-                println!("received SIGHUP: reloading configuration");
-            }
-        })
-        .detach();
+        let mut signals = Signals::new([
+            SignalKind::hangup(),
+            SignalKind::interrupt(),
+            SignalKind::terminate(),
+        ])?;
 
-        let mut sigterm = signal(SignalKind::terminate())?;
-        match select(pin!(ctrl_c()), pin!(sigterm.recv())).await {
-            Either::Left((res, _)) => {
-                res?;
-                println!("received Ctrl+C (SIGINT): shutting down");
-            }
-            Either::Right((_, _)) => {
-                println!("received SIGTERM: shutting down");
+        while let Some(kind) = signals.recv().await {
+            if kind == SignalKind::hangup() {
+                println!("received SIGHUP: reloading configuration");
+            } else {
+                println!("received {kind:?}: shutting down");
+                break;
             }
         }
 

@@ -7,7 +7,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
 
 use awak::block_on;
-use awak::signal::unix::{SignalKind, signal};
+use awak::signal::unix::{SignalKind, Signals, signal};
 use awak::time::{delay_for, timeout};
 use futures_util::StreamExt;
 
@@ -339,4 +339,106 @@ fn rejects_invalid_and_forbidden_signals_and_conversions_work() {
         target_os = "dragonfly",
     ))]
     assert_eq!(libc::c_int::from(SignalKind::info()), libc::SIGINFO);
+}
+
+#[test]
+fn signals_aggregates_and_deduplicates() {
+    let _guard = lock_signals();
+
+    // Empty input terminates immediately instead of hanging forever.
+    let mut empty = Signals::new([]).unwrap();
+    assert_eq!(block_on(empty.recv()), None);
+
+    // Invalid signal in the batch fails with `InvalidInput`.
+    let err = Signals::new([
+        SignalKind::user_defined1(),
+        SignalKind::from_raw(libc::SIGKILL),
+    ])
+    .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+
+    // Deduplicates repeated entries.
+    let mut signals = Signals::new([
+        SignalKind::user_defined1(),
+        SignalKind::user_defined1(),
+        SignalKind::user_defined2(),
+    ])
+    .unwrap();
+    let mut second_listener =
+        Signals::new([SignalKind::user_defined1(), SignalKind::user_defined2()]).unwrap();
+
+    block_on(timeout(LIMIT, async {
+        // Deduplication check: one `SIGUSR1` yields at most one notification.
+        assert_eq!(unsafe { libc::raise(libc::SIGUSR1) }, 0);
+        assert_eq!(signals.recv().await, Some(SignalKind::user_defined1()));
+        assert!(
+            timeout(Duration::from_millis(30), signals.recv())
+                .await
+                .is_err(),
+            "duplicate SignalKind in Signals::new caused duplicate recv()"
+        );
+        assert_eq!(
+            second_listener.next().await,
+            Some(SignalKind::user_defined1())
+        );
+
+        // Reactor-driven delivery identifies each distinct `SignalKind`.
+        for expected in [SignalKind::user_defined2(), SignalKind::user_defined1()] {
+            let raw_sig: libc::c_int = expected.into();
+            let mut recv_fut = pin!(signals.recv());
+            poll_fn(|cx| {
+                assert!(recv_fut.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+
+            let sender = awak::spawn(async move {
+                delay_for(Duration::from_millis(1)).await;
+                send_signal(raw_sig);
+            });
+            assert_eq!(recv_fut.await, Some(expected));
+            assert_eq!(second_listener.recv().await, Some(expected));
+            sender.await;
+        }
+
+        // Simultaneous distinct signals: yielded in subscription order without loss.
+        for _ in 0..3 {
+            assert_eq!(unsafe { libc::raise(libc::SIGUSR2) }, 0);
+            assert_eq!(unsafe { libc::raise(libc::SIGUSR1) }, 0);
+
+            assert_eq!(signals.recv().await, Some(SignalKind::user_defined1()));
+            assert_eq!(signals.recv().await, Some(SignalKind::user_defined2()));
+            assert!(
+                timeout(Duration::from_millis(25), signals.recv())
+                    .await
+                    .is_err()
+            );
+        }
+
+        // `second_listener` was unpolled during the 3 bursts above, so it
+        // coalesced them into one `SIGUSR1` and one `SIGUSR2` in subscription order.
+        assert_eq!(
+            second_listener.recv().await,
+            Some(SignalKind::user_defined1())
+        );
+        assert_eq!(
+            second_listener.recv().await,
+            Some(SignalKind::user_defined2())
+        );
+
+        // Cancel safety + clean drop while `second_listener` continues working.
+        assert!(
+            timeout(Duration::from_millis(15), signals.recv())
+                .await
+                .is_err()
+        );
+        drop(signals);
+
+        send_signal(libc::SIGUSR2);
+        assert_eq!(
+            second_listener.recv().await,
+            Some(SignalKind::user_defined2())
+        );
+    }))
+    .expect("Signals test timed out");
 }

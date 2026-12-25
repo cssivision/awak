@@ -129,15 +129,11 @@ struct Globals {
 struct SignalInfo {
     signum: c_int,
     registered: AtomicBool,
-    state: Mutex<SlotState>,
-}
-
-#[derive(Default, Debug)]
-struct SlotState {
-    /// Monotonically incremented per broadcast batch, coalescing intermediate bursts.
-    version: u64,
+    /// Monotonically incremented directly by the OS signal handler so bursts
+    /// coalesce immediately without needing a separate flush step.
+    version: AtomicU64,
     /// Persistent slot per live `Signal` instance to avoid slab churn across polls.
-    waiters: Slab<Option<Waker>>,
+    waiters: Mutex<Slab<Option<Waker>>>,
 }
 
 impl SignalInfo {
@@ -145,10 +141,8 @@ impl SignalInfo {
         Self {
             signum,
             registered: AtomicBool::new(false),
-            state: Mutex::new(SlotState {
-                version: 0,
-                waiters: Slab::new(),
-            }),
+            version: AtomicU64::new(0),
+            waiters: Mutex::new(Slab::new()),
         }
     }
 }
@@ -195,7 +189,7 @@ impl Globals {
         Ok(&self.slots[(signum as usize) - 1])
     }
 
-    fn register(&'static self, info: &SignalInfo) -> io::Result<()> {
+    fn register(&'static self, info: &'static SignalInfo) -> io::Result<()> {
         static INIT: Mutex<()> = Mutex::new(());
 
         if info.registered.load(Ordering::Acquire) {
@@ -207,16 +201,18 @@ impl Globals {
         }
         let signum = info.signum;
         let idx = (signum - 1) as usize;
+        let version = &info.version;
         let pending = &self.pending[idx / 64];
         let mask = 1u64 << (idx % 64);
         let tx_fd = self.pipe_tx.as_raw_fd();
 
-        // SAFETY: The closure only performs an atomic `fetch_or` on a `'static`
-        // `AtomicU64` and a non-blocking `libc::write` of 1 byte to `pipe_tx`
-        // (kept open for the process lifetime), both strictly async-signal-safe.
+        // SAFETY: The closure only performs lock-free atomic ops on `'static`
+        // `AtomicU64`s and a non-blocking `libc::write` of 1 byte to `pipe_tx`
+        // (kept open for the process lifetime), all strictly async-signal-safe.
         // `errno` is saved and restored by `signal_hook_registry`.
         unsafe {
             signal_hook_registry::register(signum, move || {
+                version.fetch_add(1, Ordering::SeqCst);
                 pending.fetch_or(mask, Ordering::SeqCst);
                 let byte = [1u8];
                 let _ = libc::write(tx_fd, byte.as_ptr().cast(), 1);
@@ -248,9 +244,8 @@ impl Globals {
                 bits &= bits - 1;
                 let idx = word_idx * 64 + bit;
                 if idx < MAX_SIGNALS {
-                    let mut state = self.slots[idx].state.lock().unwrap();
-                    state.version = state.version.wrapping_add(1);
-                    for (_, slot) in &mut state.waiters {
+                    let mut waiters = self.slots[idx].waiters.lock().unwrap();
+                    for (_, slot) in &mut *waiters {
                         if let Some(waker) = slot.take() {
                             wakers.push(waker);
                         }
@@ -267,17 +262,6 @@ impl Globals {
         let raw = self.drain_pipe();
         self.broadcast(wakers);
         raw
-    }
-
-    fn flush(&self) {
-        if self.pending.iter().all(|w| w.load(Ordering::Acquire) == 0) {
-            return;
-        }
-        let mut wakers = Vec::new();
-        let _ = self.deliver(&mut wakers);
-        for waker in wakers {
-            waker.wake();
-        }
     }
 }
 
@@ -303,21 +287,17 @@ pub fn signal(kind: SignalKind) -> io::Result<Signal> {
     let globals = Globals::get();
     let info = globals.slot(kind)?;
 
-    // Flush any pending deliveries from already-registered signals first so a
-    // newly created `Signal` does not observe signals that arrived prior to
-    // calling `signal(kind)`.
-    globals.flush();
-
     // Snapshot `version` *before* installing the OS handler so any signal
-    // arriving immediately after registration advances `version` past ours.
-    let version = info.state.lock().unwrap().version;
+    // arriving prior to `signal(kind)` is ignored while any signal arriving
+    // immediately after registration advances `version` past ours.
+    let version = info.version.load(Ordering::Acquire);
 
     globals.register(info)?;
 
     Ok(Signal {
         info,
         version,
-        waiter_key: None,
+        key: None,
     })
 }
 
@@ -327,7 +307,7 @@ pub fn signal(kind: SignalKind) -> io::Result<Signal> {
 pub struct Signal {
     info: &'static SignalInfo,
     version: u64,
-    waiter_key: Option<usize>,
+    key: Option<usize>,
 }
 
 impl Signal {
@@ -343,30 +323,26 @@ impl Signal {
     /// Polls to receive the next signal notification event, outside of an
     /// `async` context.
     pub fn poll_recv(&mut self, cx: &mut Context<'_>) -> Poll<Option<()>> {
-        // Fast path: if a signal arrived in `PENDING` before the reactor polled
-        // the self-pipe (e.g. synchronous `raise`), drain and broadcast inline.
-        Globals::get().flush();
-
-        let mut state = self.info.state.lock().unwrap();
-        if self.version != state.version {
-            self.version = state.version;
-            if let Some(key) = self.waiter_key {
-                state.waiters[key] = None;
+        let mut waiters = self.info.waiters.lock().unwrap();
+        let cur = self.info.version.load(Ordering::SeqCst);
+        if self.version != cur {
+            self.version = cur;
+            if let Some(key) = self.key {
+                waiters[key] = None;
             }
             return Poll::Ready(Some(()));
         }
 
-        match self.waiter_key {
-            Some(key) => match &mut state.waiters[key] {
+        match self.key {
+            Some(key) => match &mut waiters[key] {
                 Some(w) if w.will_wake(cx.waker()) => {}
                 slot => *slot = Some(cx.waker().clone()),
             },
             None => {
-                let key = state.waiters.insert(Some(cx.waker().clone()));
-                self.waiter_key = Some(key);
+                let key = waiters.insert(Some(cx.waker().clone()));
+                self.key = Some(key);
             }
         }
-
         Poll::Pending
     }
 }
@@ -381,9 +357,88 @@ impl Stream for Signal {
 
 impl Drop for Signal {
     fn drop(&mut self) {
-        if let Some(key) = self.waiter_key.take() {
-            let mut state = self.info.state.lock().unwrap_or_else(|e| e.into_inner());
-            let _ = state.waiters.try_remove(key);
+        if let Some(key) = self.key.take() {
+            let mut waiters = self.info.waiters.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = waiters.try_remove(key);
         }
+    }
+}
+
+/// An asynchronous listener that aggregates notifications across multiple Unix
+/// signals and yields the [`SignalKind`] that fired.
+///
+/// ```no_run
+/// use awak::signal::unix::{SignalKind, Signals};
+///
+/// fn main() -> std::io::Result<()> {
+///     awak::block_on(async {
+///         let mut signals = Signals::new([
+///             SignalKind::interrupt(),
+///             SignalKind::terminate(),
+///         ])?;
+///         if let Some(kind) = signals.recv().await {
+///             println!("received {kind:?}, shutting down");
+///         }
+///         Ok(())
+///     })
+/// }
+/// ```
+#[must_use = "streams do nothing unless polled"]
+#[derive(Debug)]
+pub struct Signals {
+    signals: Box<[Signal]>,
+}
+
+impl Signals {
+    /// Creates a new listener subscribed to all signals in `signals`.
+    ///
+    /// Duplicate signals in the iterator are automatically deduplicated. If an
+    /// empty iterator is passed, [`Signals::recv`] immediately returns `None`.
+    pub fn new(signals: impl IntoIterator<Item = SignalKind>) -> io::Result<Self> {
+        let mut registered: Vec<Signal> = Vec::new();
+        for kind in signals {
+            if registered.iter().any(|s| s.info.signum == kind.0) {
+                continue;
+            }
+            registered.push(signal(kind)?);
+        }
+
+        Ok(Self {
+            signals: registered.into_boxed_slice(),
+        })
+    }
+
+    /// Receives the next [`SignalKind`] notification from the subscribed set.
+    ///
+    /// Multiple deliveries of the same signal kind between polls are coalesced,
+    /// while distinct signals that arrive concurrently are yielded one by one
+    /// in subscription order without loss. Cancel-safe: if dropped before
+    /// returning `Some(kind)`, no notification is consumed.
+    pub async fn recv(&mut self) -> Option<SignalKind> {
+        poll_fn(|cx| self.poll_recv(cx)).await
+    }
+
+    /// Polls to receive the next [`SignalKind`] notification, outside of an
+    /// `async` context.
+    pub fn poll_recv(&mut self, cx: &mut Context<'_>) -> Poll<Option<SignalKind>> {
+        if self.signals.is_empty() {
+            return Poll::Ready(None);
+        }
+
+        for sig in &mut self.signals {
+            if let Poll::Ready(res) = sig.poll_recv(cx) {
+                return Poll::Ready(res.map(|()| SignalKind(sig.info.signum)));
+            }
+        }
+
+        Poll::Pending
+    }
+}
+
+impl Stream for Signals {
+    type Item = SignalKind;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.poll_recv(cx)
     }
 }
