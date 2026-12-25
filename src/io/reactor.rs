@@ -4,8 +4,8 @@ use std::io;
 use std::mem;
 use std::os::unix::io::RawFd;
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc, Mutex, MutexGuard, OnceLock,
+    atomic::{AtomicUsize, Ordering},
 };
 use std::task::{Context, Poll, Waker};
 use std::thread;
@@ -20,6 +20,8 @@ use crate::queue::Queue;
 const DEFAULT_TIME_OP_SIZE: usize = 1000;
 const READ: usize = 0;
 const WRITE: usize = 1;
+/// Reserved poller key for the signal self-pipe (`Slab` keys never exceed `isize::MAX`).
+const SIGNAL_KEY: usize = usize::MAX - 1;
 
 pub(crate) struct Reactor {
     block_on_count: AtomicUsize,
@@ -162,20 +164,23 @@ impl Reactor {
                 Ok(())
             }
             Ok(events) => {
+                let mut signal_ready = false;
                 let sources = self.sources.lock().unwrap();
 
                 for ev in events.iter() {
+                    if ev.key == SIGNAL_KEY {
+                        signal_ready = true;
+                        continue;
+                    }
                     if let Some(source) = sources.get(ev.key) {
                         let mut states = source.states.lock().unwrap();
 
                         // Wake readers if a readability event was emitted.
                         //
                         // `closed` is a latch: once a hangup or error is seen
-                        // the direction is finished and nothing clears it, which
-                        // matches Tokio's `READ_CLOSED` (its `clear_readiness`
-                        // preserves closed states as final). It deliberately does
-                        // *not* let `poll_ready` short-circuit -- see the comment
-                        // there and `bugs/closed-latch-read-spin.md`.
+                        // the direction is finished and nothing clears it. It
+                        // deliberately does not let `poll_ready` short-circuit
+                        // -- see `bugs/closed-latch-read-spin.md`.
                         if ev.readable {
                             states.dirs[READ].tick = tick;
                             states.dirs[READ].ready = true;
@@ -204,16 +209,29 @@ impl Reactor {
                             let read_waiting = !states.dirs[READ].wakers.is_empty();
                             let write_waiting = !states.dirs[WRITE].wakers.is_empty();
                             if read_waiting || write_waiting {
-                                self.interest(source.raw, source.key, read_waiting, write_waiting)?;
+                                let _ = self.interest(
+                                    source.raw,
+                                    source.key,
+                                    read_waiting,
+                                    write_waiting,
+                                );
                             }
                         }
+                    }
+                }
+                drop(sources);
+
+                if signal_ready {
+                    let raw = crate::signal::unix::deliver(&mut wakers);
+                    if cfg!(not(feature = "edge-triggered")) {
+                        let _ = self.interest(raw, SIGNAL_KEY, true, false);
                     }
                 }
                 Ok(())
             }
             // The syscall was interrupted.
             Err(err) if err.kind() == io::ErrorKind::Interrupted => Ok(()),
-            // An actual error occureed.
+            // An actual error occurred.
             Err(err) => Err(err),
         };
 
@@ -249,6 +267,15 @@ impl Reactor {
         let mut sources = self.sources.lock().unwrap();
         sources.remove(source.key);
         self.poller.remove(source.raw)
+    }
+
+    pub(crate) fn register_signal(&self, raw: RawFd) -> io::Result<()> {
+        self.poller.insert(raw, SIGNAL_KEY)?;
+        if let Err(err) = self.poller.interest(raw, SIGNAL_KEY, true, false) {
+            let _ = self.poller.remove(raw);
+            return Err(err);
+        }
+        Ok(())
     }
 
     pub fn insert_timer(&self, when: Instant, waker: &Waker) -> usize {

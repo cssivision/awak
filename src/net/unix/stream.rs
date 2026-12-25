@@ -69,22 +69,24 @@ impl UnixStream {
         }
 
         self.inner
-            .read_with(|io| loop {
-                // SAFETY: `io` keeps the descriptor open, and `buf` is writable for `buf.len()` bytes.
-                let n = unsafe {
-                    libc::recv(
-                        io.as_raw_fd(),
-                        buf.as_mut_ptr().cast(),
-                        buf.len(),
-                        libc::MSG_PEEK,
-                    )
-                };
-                if n >= 0 {
-                    return Ok(n as usize);
-                }
-                let err = io::Error::last_os_error();
-                if err.kind() != io::ErrorKind::Interrupted {
-                    return Err(err);
+            .read_with(|io| {
+                loop {
+                    // SAFETY: `io` keeps the descriptor open, and `buf` is writable for `buf.len()` bytes.
+                    let n = unsafe {
+                        libc::recv(
+                            io.as_raw_fd(),
+                            buf.as_mut_ptr().cast(),
+                            buf.len(),
+                            libc::MSG_PEEK,
+                        )
+                    };
+                    if n >= 0 {
+                        return Ok(n as usize);
+                    }
+                    let err = io::Error::last_os_error();
+                    if err.kind() != io::ErrorKind::Interrupted {
+                        return Err(err);
+                    }
                 }
             })
             .await

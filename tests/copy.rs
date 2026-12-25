@@ -4,7 +4,7 @@ use std::task::{Context, Poll};
 
 use awak::block_on;
 use awak::util::{
-    copy_bidirectional, copy_bidirectional_with_sizes, CopyBidirectional, DEFAULT_COPY_BUFFER_SIZE,
+    CopyBidirectional, DEFAULT_COPY_BUFFER_SIZE, copy_bidirectional, copy_bidirectional_with_sizes,
 };
 use futures_io::{AsyncRead, AsyncWrite};
 

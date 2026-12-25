@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use crate::time::{delay_for, Delay};
+use crate::time::{Delay, delay_for};
 use pin_project_lite::pin_project;
 
 pin_project! {

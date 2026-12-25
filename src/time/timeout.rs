@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use pin_project_lite::pin_project;
 
-use super::{delay_until, Delay};
+use super::{Delay, delay_until};
 
 pub fn timeout<T>(duration: Duration, future: T) -> Timeout<T>
 where

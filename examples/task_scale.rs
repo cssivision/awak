@@ -23,8 +23,8 @@
 //!
 //! Every scenario asserts that the expected number of tasks ran, so a timing
 //! that looks good because tasks were dropped cannot pass unnoticed.
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// Wall-clock CPU time of the whole process, in milliseconds.

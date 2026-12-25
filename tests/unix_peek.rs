@@ -1,4 +1,4 @@
-use std::future::{poll_fn, Future};
+use std::future::{Future, poll_fn};
 use std::io::Write;
 use std::net::Shutdown;
 use std::os::unix::net;

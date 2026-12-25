@@ -75,10 +75,10 @@ impl Inner {
         {
             return true;
         }
-        if let Some(d) = timeout {
-            if d == Duration::from_secs(0) {
-                return false;
-            }
+        if let Some(d) = timeout
+            && d == Duration::from_secs(0)
+        {
+            return false;
         }
         let mut m = self.lock.lock().unwrap();
         match self.state.compare_exchange(EMPTY, PARKED, SeqCst, SeqCst) {

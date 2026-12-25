@@ -2,8 +2,8 @@ use std::cell::Cell;
 use std::future::Future;
 use std::pin::pin;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};

@@ -10,8 +10,8 @@
 //!
 //! These run under both modes (`cargo test --features edge-triggered` and
 //! without) so the two configurations can be compared directly.
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use awak::block_on;

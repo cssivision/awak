@@ -273,11 +273,9 @@ both platforms.
 - `polling`'s `read_flags()` is `IN | HUP | ERR | PRI` and its `Events::iter`
   treats `HUP|ERR` as readable — the same choice awak makes. `mio` excludes
   `HUP` from `is_readable` and exposes `is_read_closed` separately.
-- Sticky "closed" readiness is not a defect in itself: Tokio's
-  `clear_readiness` deliberately leaves `READ_CLOSED`/`WRITE_CLOSED` set
-  ("Closed states are excluded because they are final states"). The bug was
-  never the latch; it was delivering another descriptor's hangup to the
-  listener, which the latch then made permanent.
+- Sticky "closed" readiness is not a defect in itself: a closed direction is
+  final state. The bug was never the latch; it was delivering another
+  descriptor's hangup to the listener, which the latch then made permanent.
 - `polling` has no per-source "already armed" flag: it does not wrap the poller,
   so arming is the caller's responsibility. awak's `State::armed` exists because
   `poll_ready` may be called repeatedly for one source by several tasks, and

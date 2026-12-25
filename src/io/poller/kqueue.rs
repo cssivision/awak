@@ -10,9 +10,7 @@ use std::ptr;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use super::Event;
-
-const NOTIFY_KEY: usize = usize::MAX;
+use super::{Event, NOTIFY_KEY};
 
 /// How readiness is reported for descriptors registered by the reactor.
 ///
@@ -112,7 +110,7 @@ impl Reactor {
             ptr::null(),
         ))?;
         for ev in &eventlist {
-            // Explanation for ignoring EPIPE: https://github.com/tokio-rs/mio/issues/582
+            // EPIPE is reported when deleting an already-closed descriptor.
             if (ev.flags & libc::EV_ERROR) != 0
                 && ev.data != 0
                 && ev.data != libc::ENOENT as _

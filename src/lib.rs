@@ -4,6 +4,7 @@ pub mod io;
 pub mod net;
 mod parking;
 mod queue;
+pub mod signal;
 pub mod time;
 pub mod util;
 mod waker_fn;
@@ -13,10 +14,9 @@ use std::panic::catch_unwind;
 use std::sync::OnceLock;
 use std::thread;
 
+pub use async_task::Task;
 pub use blocking::block_on;
 pub use executor::Executor;
-
-use async_task::Task;
 
 pub fn spawn<T: Send + 'static>(future: impl Future<Output = T> + Send + 'static) -> Task<T> {
     fn global() -> &'static Executor {
@@ -29,10 +29,12 @@ pub fn spawn<T: Send + 'static>(future: impl Future<Output = T> + Send + 'static
                 .unwrap_or_else(|| thread::available_parallelism().unwrap().get())
                 .max(1);
             for _ in 0..workers {
-                thread::spawn(|| loop {
-                    let _ = catch_unwind(|| {
-                        block_on(global().ticker().run());
-                    });
+                thread::spawn(|| {
+                    loop {
+                        let _ = catch_unwind(|| {
+                            block_on(global().ticker().run());
+                        });
+                    }
                 });
             }
             Executor::new()

@@ -36,6 +36,9 @@ cfg_if! {
     }
 }
 
+/// Reserved poller key for the internal wakeup pipe/eventfd.
+const NOTIFY_KEY: usize = usize::MAX;
+
 /// An event reported by epoll/kqueue/wepoll.
 #[derive(Debug)]
 pub struct Event {
@@ -95,7 +98,7 @@ impl Poller {
     }
 
     pub fn interest(&self, fd: RawFd, key: usize, read: bool, write: bool) -> io::Result<()> {
-        if key == usize::MAX {
+        if key == NOTIFY_KEY {
             Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "the key is not allowed to be `usize::MAX`",

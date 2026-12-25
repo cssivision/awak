@@ -5,7 +5,7 @@ authors = ["cssivision <cssivision@gmail.com>"]
 license = "MIT"
 repository = "https://github.com/cssivision/awak"
 description = "A small async runtime for Rust"
-edition = "2018"
+edition = "2024"
 
 [features]
 default = []
@@ -17,6 +17,7 @@ edge-triggered = []
 async-task = "4.7"
 rand = "0.10"
 libc = "0.2"
+signal-hook-registry = "1.4"
 slab = "0.4"
 socket2 = { version = "0.6", features = ["all"] }
 cfg-if = "1"

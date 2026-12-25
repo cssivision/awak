@@ -159,8 +159,8 @@ fn timers_all_fire() {
 /// queue" path that the wave test does not.
 #[test]
 fn spawn_await_many_tasks() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     const N: usize = 20_000;
 
@@ -196,8 +196,8 @@ fn spawn_await_many_tasks() {
 /// reproduced it about once in twelve.
 #[test]
 fn spawn_await_waves() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     const WAVES: usize = 100;
     const PER_WAVE: usize = 16;

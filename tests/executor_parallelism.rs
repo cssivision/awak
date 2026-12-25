@@ -13,8 +13,8 @@
 //! manual run on a machine with cores to spare; the deterministic guarantees
 //! live in the unit tests in `src/executor.rs`, which pin the state machine that
 //! the chain is built from.
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use awak::block_on;

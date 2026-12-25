@@ -4,9 +4,7 @@ use std::ptr;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use super::Event;
-
-const NOTIFY_KEY: usize = usize::MAX;
+use super::{Event, NOTIFY_KEY};
 
 pub struct Reactor {
     epoll_fd: RawFd,
