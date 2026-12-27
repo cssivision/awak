@@ -1,3 +1,4 @@
+use std::fmt;
 use std::future::poll_fn;
 use std::io::{self, Read};
 use std::os::raw::c_int;
@@ -19,8 +20,17 @@ const MAX_SIGNALS: usize = 128;
 const PENDING_WORDS: usize = MAX_SIGNALS / 64;
 
 /// Represents the specific kind of Unix signal to listen for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SignalKind(c_int);
+
+impl fmt::Debug for SignalKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.as_str() {
+            Some(name) => f.write_str(name),
+            None => write!(f, "SignalKind({})", self.0),
+        }
+    }
+}
 
 impl SignalKind {
     /// Creates a `SignalKind` from a raw OS signal number.
@@ -101,6 +111,62 @@ impl SignalKind {
     /// Represents the `SIGWINCH` signal.
     pub const fn window_change() -> Self {
         Self(libc::SIGWINCH)
+    }
+
+    /// Conventional name (`SIGTERM`, `SIGINT`, …) when `signum` is a standard signal.
+    fn as_str(self) -> Option<&'static str> {
+        Some(match self.0 {
+            libc::SIGHUP => "SIGHUP",
+            libc::SIGINT => "SIGINT",
+            libc::SIGQUIT => "SIGQUIT",
+            libc::SIGILL => "SIGILL",
+            libc::SIGTRAP => "SIGTRAP",
+            libc::SIGABRT => "SIGABRT",
+            libc::SIGBUS => "SIGBUS",
+            libc::SIGFPE => "SIGFPE",
+            libc::SIGKILL => "SIGKILL",
+            libc::SIGUSR1 => "SIGUSR1",
+            libc::SIGSEGV => "SIGSEGV",
+            libc::SIGUSR2 => "SIGUSR2",
+            libc::SIGPIPE => "SIGPIPE",
+            libc::SIGALRM => "SIGALRM",
+            libc::SIGTERM => "SIGTERM",
+            libc::SIGCHLD => "SIGCHLD",
+            libc::SIGCONT => "SIGCONT",
+            libc::SIGSTOP => "SIGSTOP",
+            libc::SIGTSTP => "SIGTSTP",
+            libc::SIGTTIN => "SIGTTIN",
+            libc::SIGTTOU => "SIGTTOU",
+            libc::SIGURG => "SIGURG",
+            libc::SIGXCPU => "SIGXCPU",
+            libc::SIGXFSZ => "SIGXFSZ",
+            libc::SIGVTALRM => "SIGVTALRM",
+            libc::SIGPROF => "SIGPROF",
+            libc::SIGWINCH => "SIGWINCH",
+            libc::SIGIO => "SIGIO",
+            libc::SIGSYS => "SIGSYS",
+            #[cfg(any(
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "freebsd",
+                target_os = "netbsd",
+                target_os = "openbsd",
+                target_os = "dragonfly",
+            ))]
+            libc::SIGINFO => "SIGINFO",
+            #[cfg(any(
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "freebsd",
+                target_os = "netbsd",
+                target_os = "openbsd",
+                target_os = "dragonfly",
+            ))]
+            libc::SIGEMT => "SIGEMT",
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            libc::SIGPWR => "SIGPWR",
+            _ => return None,
+        })
     }
 }
 

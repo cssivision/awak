@@ -326,6 +326,12 @@ fn rejects_invalid_and_forbidden_signals_and_conversions_work() {
     let raw: std::os::raw::c_int = SignalKind::hangup().into();
     assert_eq!(raw, libc::SIGHUP);
     assert_eq!(SignalKind::from(raw), SignalKind::hangup());
+    assert_eq!(format!("{:?}", SignalKind::terminate()), "SIGTERM");
+    assert_eq!(format!("{:?}", SignalKind::interrupt()), "SIGINT");
+    assert_eq!(
+        format!("{:?}", SignalKind::from_raw(999)),
+        "SignalKind(999)"
+    );
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
     assert_eq!(libc::c_int::from(SignalKind::power()), libc::SIGPWR);
